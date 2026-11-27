@@ -31,12 +31,11 @@ export function sol(value, minimumDigits = 0) {
   return digits ? `${whole}.${digits}` : whole.toString();
 }
 
-export async function connectWallet({ projectId, rpc, programId }, showPairing) {
+async function devnetConnection({ rpc, programId }) {
   const parsedRpc = new URL(rpc);
   if (parsedRpc.protocol !== 'https:' || parsedRpc.username || parsedRpc.password) {
     throw new Error('Enter an HTTPS Solana devnet RPC URL.');
   }
-  if (!/^[0-9a-f]{32}$/i.test(projectId)) throw new Error('Enter a Reown project ID.');
   const program = new PublicKey(programId);
   const connection = new Connection(parsedRpc.toString(), commitment);
   if (await connection.getGenesisHash() !== DEVNET_GENESIS) {
@@ -44,9 +43,13 @@ export async function connectWallet({ projectId, rpc, programId }, showPairing) 
   }
   const executable = await connection.getAccountInfo(program);
   if (!executable?.executable) throw new Error('The program ID is not executable on devnet.');
+  return { connection, program };
+}
 
-  const { default: SignClient } = await import('@walletconnect/sign-client');
-  const signClient = await SignClient.init({
+async function walletConnectClient(projectId) {
+  if (!/^[0-9a-f]{32}$/i.test(projectId)) throw new Error('Enter a Reown project ID.');
+  const { SignClient } = await import('@walletconnect/sign-client');
+  return SignClient.init({
     projectId,
     metadata: {
       name: 'TwoTap Vault',
@@ -55,12 +58,9 @@ export async function connectWallet({ projectId, rpc, programId }, showPairing) 
       icons: [],
     },
   });
-  const { uri, approval } = await signClient.connect({
-    optionalNamespaces: { solana: { chains: [DEVNET_CHAIN], methods, events: [] } },
-  });
-  if (uri) await showPairing(uri);
+}
 
-  const session = await approval();
+function sessionWallet(signClient, session, { connection, program }) {
   const namespaces = Object.entries(session.namespaces)
     .filter(([key]) => key === 'solana' || key === DEVNET_CHAIN)
     .map(([, value]) => value);
@@ -68,17 +68,41 @@ export async function connectWallet({ projectId, rpc, programId }, showPairing) 
     .filter((id) => id.startsWith(DEVNET_CHAIN + ':'));
   const approvedMethods = namespaces.flatMap((entry) => entry.methods);
   if (!addresses.length || !methods.some((method) => approvedMethods.includes(method))) {
-    await signClient.disconnect({
-      topic: session.topic,
-      reason: { code: 6000, message: 'Solana devnet signing unavailable' },
-    });
-    throw new Error('The connected wallet did not approve Solana devnet transaction signing.');
+    return null;
   }
   const owner = new PublicKey(addresses[0].slice(DEVNET_CHAIN.length + 1));
   return {
     connection, program, signClient, session, approvedMethods, owner,
     client: vaultClient(program, owner),
   };
+}
+
+export async function connectWallet(options, showPairing) {
+  const devnet = await devnetConnection(options);
+  const signClient = await walletConnectClient(options.projectId);
+  const { uri, approval } = await signClient.connect({
+    optionalNamespaces: { solana: { chains: [DEVNET_CHAIN], methods, events: [] } },
+  });
+  if (uri) await showPairing(uri);
+
+  const session = await approval();
+  const wallet = sessionWallet(signClient, session, devnet);
+  if (wallet) return wallet;
+
+  await signClient.disconnect({
+    topic: session.topic,
+    reason: { code: 6000, message: 'Solana devnet signing unavailable' },
+  });
+  throw new Error('The connected wallet did not approve Solana devnet transaction signing.');
+}
+
+export async function restoreWallet(options) {
+  const signClient = await walletConnectClient(options.projectId);
+  const devnet = await devnetConnection(options);
+  const session = signClient.session.getAll().find(({ topic, expiry }) =>
+    topic === options.topic && expiry * 1000 > Date.now(),
+  );
+  return session ? sessionWallet(signClient, session, devnet) : null;
 }
 
 export async function snapshot(wallet) {

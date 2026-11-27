@@ -1,21 +1,24 @@
 import './style.css';
 import { PublicKey } from '@solana/web3.js';
 import { toCanvas } from 'qrcode';
-import { connectWallet, DEVNET_RPC, lamports, simulate, snapshot, sol, submit } from './chain.js';
+import { connectWallet, DEVNET_RPC, lamports, restoreWallet, simulate, snapshot, sol, submit } from './chain.js';
 
 const element = (id) => document.getElementById(id);
 const preview = element('preview');
 const settings = element('settings');
 const demo = { id: 0n, balance: 12_500_000_000n, offset: 0, proposal: null };
 const exampleRecipient = 'Vote111111111111111111111111111111111111111';
+const connectionKey = 'two-tap-vault:devnet-connection';
 let wallet;
 let current;
 let snapshotTime = 0;
 let prepared;
 let previewRequest = 0;
 let signing = false;
-let refreshing = false;
+let refreshing;
+let restoring = false;
 let pairingUri = '';
+let removeSessionListeners;
 
 function feedback(text, error = false, id = 'feedback') {
   const target = element(id);
@@ -87,9 +90,9 @@ function render() {
 }
 
 async function refresh() {
-  if (!wallet || refreshing) return;
-  refreshing = true;
   const connected = wallet;
+  if (!connected || refreshing === connected) return;
+  refreshing = connected;
   try {
     const state = await snapshot(connected);
     if (wallet !== connected) return;
@@ -97,11 +100,59 @@ async function refresh() {
     snapshotTime = performance.now();
     render();
   } finally {
-    refreshing = false;
+    if (refreshing === connected) refreshing = undefined;
   }
 }
 
+function savedConnection() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(connectionKey));
+    if (saved && [saved.topic, saved.projectId, saved.programId, saved.rpc].every(
+      (value) => typeof value === 'string' && value.length > 0,
+    )) return saved;
+  } catch {
+    // Storage can be blocked or cleared by the browser.
+  }
+}
+
+function rememberConnection(connected, options) {
+  try {
+    localStorage.setItem(connectionKey, JSON.stringify({ ...options, topic: connected.session.topic }));
+  } catch {
+    // The current tab can still use the WalletConnect session.
+  }
+}
+
+function forgetConnection(topic) {
+  try {
+    if (savedConnection()?.topic === topic) localStorage.removeItem(connectionKey);
+  } catch {
+    // The WalletConnect SDK also removes a disconnected or expired session.
+  }
+}
+
+function useWallet(connected) {
+  wallet = connected;
+  current = undefined;
+  element('recipient').value = '';
+  element('amount').value = '';
+  const { signClient, session } = connected;
+  const endSession = ({ topic }) => {
+    if (wallet === connected && topic === session.topic) disconnect();
+  };
+  signClient.on('session_delete', endSession);
+  signClient.on('session_expire', endSession);
+  removeSessionListeners = () => {
+    signClient.off('session_delete', endSession);
+    signClient.off('session_expire', endSession);
+  };
+  render();
+}
+
 function disconnect() {
+  forgetConnection(wallet?.session.topic);
+  removeSessionListeners?.();
+  removeSessionListeners = undefined;
   wallet = undefined;
   current = undefined;
   prepared = undefined;
@@ -124,7 +175,7 @@ function row(label, value) {
 }
 
 async function review({ title, note, details, instruction, expectation, confirmDemo }) {
-  if (preview.open || signing) return;
+  if (preview.open || signing || restoring) return;
   const connected = wallet;
   const request = ++previewRequest;
   prepared = undefined;
@@ -353,14 +404,19 @@ preview.addEventListener('close', () => {
   }
 });
 
-element('connect').addEventListener('click', async () => {
+const connectButton = element('connect');
+connectButton.addEventListener('click', async () => {
   if (!wallet) { settings.showModal(); return; }
-  const { session, signClient } = wallet;
+  const connected = wallet;
+  const { session, signClient } = connected;
+  connectButton.disabled = true;
   try {
     await signClient.disconnect({ topic: session.topic, reason: { code: 6000, message: 'User disconnected' } });
-    disconnect();
+    if (wallet === connected) disconnect();
   } catch (error) {
     feedback(errorText(error), true);
+  } finally {
+    connectButton.disabled = false;
   }
 });
 
@@ -376,26 +432,22 @@ element('settings-form').addEventListener('submit', async (event) => {
   pairingUri = '';
   feedback('Checking Solana devnet and opening WalletConnect…', false, 'pair-status');
   try {
-    const connected = await connectWallet({
+    const options = {
       projectId: element('project-id').value.trim(),
       rpc: element('rpc-url').value.trim(),
       programId: element('program-id').value.trim(),
-    }, async (uri) => {
+    };
+    const connected = await connectWallet(options, async (uri) => {
       pairingUri = uri;
       await toCanvas(element('qr'), uri, { width: 240, margin: 2 });
       element('pairing').hidden = false;
       feedback('Waiting for wallet approval…', false, 'pair-status');
     });
-    wallet = connected;
-    element('recipient').value = '';
-    element('amount').value = '';
-    connected.signClient.on('session_delete', ({ topic }) => {
-      if (topic === wallet?.session.topic) disconnect();
-    });
+    rememberConnection(connected, options);
+    useWallet(connected);
     settings.close();
-    render();
     await refresh();
-    feedback('Connected to Solana devnet.');
+    if (wallet === connected) feedback('Connected to Solana devnet.');
   } catch (error) {
     feedback(errorText(error), true, settings.open ? 'pair-status' : 'feedback');
   } finally {
@@ -404,6 +456,33 @@ element('settings-form').addEventListener('submit', async (event) => {
     element('pairing').hidden = true;
   }
 });
+
+async function restoreConnection() {
+  const saved = savedConnection();
+  if (!saved) return;
+  restoring = true;
+  connectButton.disabled = true;
+  element('project-id').value = saved.projectId;
+  element('program-id').value = saved.programId;
+  element('rpc-url').value = saved.rpc;
+  feedback('Restoring the WalletConnect session…');
+  try {
+    const connected = await restoreWallet(saved);
+    if (!connected) {
+      forgetConnection(saved.topic);
+      feedback('The previous session ended. Connect your wallet again.');
+      return;
+    }
+    useWallet(connected);
+    await refresh();
+    if (wallet === connected) feedback('Connected to Solana devnet.');
+  } catch (error) {
+    feedback('Could not restore the wallet connection: ' + errorText(error), true);
+  } finally {
+    restoring = false;
+    connectButton.disabled = false;
+  }
+}
 
 element('copy-pairing').addEventListener('click', async () => {
   try {
@@ -437,4 +516,5 @@ element('refresh').addEventListener('click', async () => {
 element('recipient').value = exampleRecipient;
 element('amount').value = '2';
 render();
+restoreConnection();
 setInterval(render, 1000);
