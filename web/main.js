@@ -365,6 +365,8 @@ element('connect').addEventListener('click', async () => {
 });
 
 element('close-settings').addEventListener('click', () => settings.close());
+element('project-id').value = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID || '';
+element('program-id').value = import.meta.env.VITE_DEVNET_PROGRAM_ID || '';
 element('rpc-url').value = DEVNET_RPC;
 element('settings-form').addEventListener('submit', async (event) => {
   event.preventDefault();

@@ -22,6 +22,8 @@ Delegating SOL, deactivating stake, and returning available stake to the vault e
 
 The demo uses example accounts and never sends transactions. To sign on **Solana devnet**, deploy the compiled program and enter its Program ID in the app with a public [Reown project ID](https://cloud.reown.com/) and an HTTPS devnet RPC URL. Allowlist the site's origin in Reown. Pair with a WalletConnect wallet that supports Solana devnet. Use test SOL to initialize and fund the vault.
 
+For browser testing, the [WalletConnect Demo Wallet](https://react-wallet.walletconnect.com/) can pair through **WC Connect** using the link copied from TwoTap Vault. Enable test networks in the demo wallet first. The GitHub Pages build can prefill the public Program ID and WalletConnect Project ID from the repository variables `DEVNET_PROGRAM_ID` and `WALLETCONNECT_PROJECT_ID`.
+
 Before requesting a signature the app simulates the unsigned transaction. For execution it compares the proposed transfer with the simulated changes to the source, recipient, and fee payer. A simulation is a preview against the RPC's current state. The network can change before confirmation. Devnet signing with the physical Tangem card has yet to be verified.
 
 ## Build and test
