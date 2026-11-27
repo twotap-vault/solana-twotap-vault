@@ -2,6 +2,8 @@
 
 TwoTap Vault is a Solana wallet program for card-based hardware wallets such as Tangem. A card can sign a transaction without displaying its full meaning. A withdrawal in TwoTap Vault starts with a request stored on-chain, giving the owner time to check the amount and recipient before signing the transaction that moves SOL.
 
+[Open the web app](https://twotap-vault.github.io/solana-twotap-vault/)
+
 ## How a withdrawal works
 
 1. **Create the request.** The first approval signs `propose`, recording the amount and recipient. The SOL remains under the vault's control.
