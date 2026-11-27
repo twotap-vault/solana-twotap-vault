@@ -20,7 +20,7 @@ Delegating SOL, deactivating stake, and returning available stake to the vault e
 
 ## Try the web app
 
-The demo uses example accounts and never sends transactions. To sign on **Solana devnet**, deploy the compiled program and enter its Program ID in the app with a public [Reown project ID](https://cloud.reown.com/) and an HTTPS devnet RPC URL. Allowlist the site's origin in Reown. Pair with a WalletConnect wallet that supports Solana devnet. Use test SOL to initialize and fund the vault.
+The demo uses example accounts and never sends transactions. The public site is configured with the [TwoTap Vault program on Solana devnet](https://explorer.solana.com/address/EU6DZXro7WMYiD7YGRKWmwmFf69PoQ5uyta4Ggw82Hke?cluster=devnet). Enter a public [Reown project ID](https://cloud.reown.com/) and allowlist `https://twotap-vault.github.io` as an origin for that project. Pair with a WalletConnect wallet that supports Solana devnet. Use test SOL to initialize and fund the vault. To test a separate deployment, enter its Program ID in the connection form.
 
 For browser testing, the [WalletConnect Demo Wallet](https://react-wallet.walletconnect.com/) can pair through **WC Connect** using the link copied from TwoTap Vault. Enable test networks in the demo wallet first. The GitHub Pages build can prefill the public Program ID and WalletConnect Project ID from the repository variables `DEVNET_PROGRAM_ID` and `WALLETCONNECT_PROJECT_ID`.
 
