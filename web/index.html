@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="TwoTap Vault lets you review a Solana withdrawal between two separate wallet approvals.">
+  <meta name="theme-color" content="#0b1116">
+  <title>TwoTap Vault · Solana</title>
+  <link rel="icon" href="./favicon.png" type="image/png">
+</head>
+<body>
+  <header class="top">
+    <div class="shell nav">
+      <a class="brand" href="#top" aria-label="TwoTap Vault home"><span class="mark" aria-hidden="true"></span>TwoTap<span>Vault</span></a>
+      <nav aria-label="Main navigation">
+        <a href="#vault" class="current">Vault</a>
+        <a href="#guide">How it works</a>
+        <a href="https://github.com/dizel3d/solana-twotap-vault">Source code</a>
+      </nav>
+      <button id="connect" class="button outline">Connect wallet</button>
+    </div>
+  </header>
+  <main id="top" class="shell">
+    <section class="intro">
+      <p class="eyebrow"><span></span> SOLANA · TWO-STEP APPROVAL</p>
+      <h1>Review before<br>the <em>second tap.</em></h1>
+      <p>TwoTap Vault lets you review a withdrawal on-chain in between two wallet approvals. Built for card-based hardware wallets like Tangem.</p>
+      <div class="intro-art" aria-hidden="true">
+        <div class="ring ring-outer"></div><div class="ring ring-inner"></div>
+        <div class="art-card back"><span></span></div>
+        <div class="art-card front"><div class="chip"></div><div class="mini-mark"></div><i></i></div>
+      </div>
+    </section>
+    <section class="vault" id="vault" aria-labelledby="vault-title">
+      <div class="vault-head">
+        <div>
+          <p class="eyebrow">WALLET</p>
+          <h2 id="vault-title">Vault workspace</h2>
+        </div>
+        <span class="badge" id="mode"><i></i> Demo mode</span>
+      </div>
+      <div class="balance">
+        <div><span class="balance-label">Available balance</span><p><strong id="balance">12.50</strong> <span>SOL</span></p></div>
+        <div class="balance-actions">
+          <button class="button subtle" id="address" hidden>Copy deposit address</button>
+          <button class="button subtle" id="refresh" hidden>Refresh</button>
+        </div>
+      </div>
+      <div class="workspace">
+        <article class="pane">
+          <h3 id="form-heading">New withdrawal</h3>
+          <p id="form-note">Set the amount and recipient. The first approval records a proposal.</p>
+          <form id="proposal-form">
+            <label for="operation">Source</label>
+            <select id="operation"><option value="transfer">Available SOL</option><option value="withdrawStake">Stake account</option></select>
+            <label id="stake-id-label" for="withdraw-stake-id" hidden>Stake account ID</label>
+            <input id="withdraw-stake-id" inputmode="numeric" placeholder="1" hidden>
+            <label for="recipient">Recipient address</label>
+            <input id="recipient" name="recipient" autocomplete="off" spellcheck="false" placeholder="Solana address" required>
+            <label for="amount">Amount</label>
+            <div class="amount"><input id="amount" name="amount" inputmode="decimal" placeholder="0.00" required><span>SOL</span></div>
+            <button class="button primary wide" id="review-propose" type="submit">Preview proposal</button>
+          </form>
+          <button class="button primary" id="initialize" hidden>Preview vault setup</button>
+        </article>
+        <article class="pane pending">
+          <div class="pane-title"><h3>Pending withdrawal</h3><span class="badge muted" id="pending-badge">No proposal</span></div>
+          <div id="empty" class="empty">
+            <span aria-hidden="true" class="empty-mark"></span>
+            <p>A proposal will appear here after the first approval.</p>
+          </div>
+          <div id="pending-detail" hidden>
+            <dl>
+              <div><dt>Amount</dt><dd id="pending-amount"></dd></div>
+              <div><dt>From</dt><dd id="pending-source"></dd></div>
+              <div class="address-line"><dt>Recipient</dt><dd id="pending-recipient"></dd></div>
+              <div><dt id="time-label">Ready in</dt><dd id="pending-time"></dd></div>
+            </dl>
+            <div class="action-row">
+              <button class="button primary" id="review-execute">Preview execution</button>
+              <button class="button subtle" id="cancel">Cancel</button>
+            </div>
+            <button class="text-button" id="demo-skip" hidden>Skip wait in demo</button>
+          </div>
+        </article>
+      </div>
+      <p class="feedback" id="feedback" role="status" aria-live="polite">Demo mode uses example accounts. No real transactions are sent.</p>
+      <details id="staking" hidden>
+        <summary>Manage native staking</summary>
+        <form id="stake-form">
+          <label for="stake-action">Operation</label>
+          <select id="stake-action"><option value="delegate">Delegate SOL</option><option value="deactivate">Deactivate stake</option><option value="return">Return SOL to vault</option></select>
+          <label for="stake-target" id="stake-target-label">Validator vote address</label>
+          <input id="stake-target" autocomplete="off" spellcheck="false" required>
+          <label for="stake-amount" id="stake-amount-label">Amount in SOL</label>
+          <input id="stake-amount" inputmode="decimal" required>
+          <button class="button outline" type="submit">Preview staking action</button>
+        </form>
+      </details>
+    </section>
+    <section class="guide" id="guide" aria-labelledby="guide-title">
+      <h2 id="guide-title">How a withdrawal works</h2>
+      <div class="guide-steps">
+        <article><span>First approval</span><h3>Create a proposal</h3><p>Record the exact amount and recipient on Solana. Your balance stays in the vault.</p></article>
+        <article><span>90-second pause</span><h3>Check the details</h3><p>Read the saved proposal and compare it with the transfer you intended.</p></article>
+        <article><span>Second approval</span><h3>Execute the transfer</h3><p>Review the simulated result and approve execution before the proposal expires at one hour.</p></article>
+      </div>
+    </section>
+    <footer><span>TwoTap Vault</span><span>Devnet preview</span><a href="https://github.com/dizel3d/solana-twotap-vault">View source</a></footer>
+  </main>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="pane-title"><h2 id="settings-title">Connect on devnet</h2><button type="button" id="close-settings" class="button subtle close" aria-label="Close">×</button></div>
+    <p>Use a WalletConnect wallet with Solana devnet support. Set a public Reown project ID and your deployed program address.</p>
+    <form id="settings-form">
+      <label for="project-id">Reown project ID</label>
+      <input id="project-id" autocomplete="off" spellcheck="false" required>
+      <label for="program-id">TwoTap Vault program ID</label>
+      <input id="program-id" autocomplete="off" spellcheck="false" required>
+      <label for="rpc-url">Solana RPC URL</label>
+      <input id="rpc-url" type="url" required>
+      <button class="button primary wide" id="pair-start" type="submit">Start WalletConnect</button>
+    </form>
+    <div id="pairing" hidden>
+      <canvas id="qr" aria-label="WalletConnect pairing QR code"></canvas>
+      <p>Scan with a Solana wallet that supports WalletConnect.</p>
+      <button class="button outline" id="copy-pairing" type="button">Copy pairing link</button>
+    </div>
+    <p id="pair-status" class="feedback" role="status"></p>
+  </dialog>
+  <dialog id="preview" aria-labelledby="preview-title">
+    <div class="pane-title"><h2 id="preview-title">Review transaction</h2><button type="button" id="close-preview" class="button subtle close" aria-label="Close">×</button></div>
+    <p id="preview-note"></p>
+    <dl id="preview-details"></dl>
+    <p id="preview-status" class="feedback" role="status"></p>
+    <button class="button primary wide" id="confirm" type="button">Confirm</button>
+  </dialog>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

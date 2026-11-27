@@ -1,0 +1,23 @@
+{
+  "name": "solana-twotap-vault",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev": "vite web",
+    "build": "vite build web",
+    "preview": "vite preview web"
+  },
+  "devDependencies": {
+    "@solana/kit": "8.6.0",
+    "@solana/web3.js": "1.98.4",
+    "litesvm": "1.6.1",
+    "vite": "6.4.1"
+  },
+  "dependencies": {
+    "@walletconnect/sign-client": "2.23.10",
+    "bs58": "6.0.0",
+    "buffer": "6.0.3",
+    "qrcode": "1.5.4"
+  }
+}
