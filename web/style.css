@@ -68,7 +68,10 @@ h2 { font-size: clamp(1.4rem, 4vw, 2rem); font-weight: 700; letter-spacing: -.04
 .balance p { margin: 4px 0 0; }
 .balance strong { font-size: 2.25rem; font-weight: 730; letter-spacing: -.06em; }
 .balance p span { color: var(--accent); margin-left: 4px; }
-.balance-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.connected-addresses dd { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.connected-addresses code { font-size: .82rem; overflow-wrap: anywhere; }
+.connected-addresses .button { min-height: 32px; padding: 3px 10px; }
+.validator-status { margin: 0; color: var(--muted); font-size: .86rem; }
 .workspace { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .pane { border: 1px solid var(--stroke); border-radius: 11px; background: var(--inset); padding: 20px; min-width: 0; }
 h3 { font-size: 1.12rem; margin-bottom: 6px; letter-spacing: -.025em; }
@@ -93,6 +96,13 @@ dt { color: var(--muted); flex-shrink: 0; }
 dd { margin: 0; font-weight: 650; text-align: right; min-width: 0; overflow-wrap: anywhere; }
 .address-line dd { font-family: ui-monospace, monospace; font-size: .8rem; }
 .action-row { justify-content: flex-start; flex-wrap: wrap; }
+.proposal-checklist { min-width: 0; margin: 0 0 14px; padding: 10px 12px 12px; border: 1px solid var(--stroke); border-radius: 8px; }
+.proposal-checklist legend { padding-inline: 4px; color: var(--muted); font-size: .85rem; }
+.proposal-checklist label { display: flex; align-items: flex-start; gap: 8px; font-size: .9rem; line-height: 1.45; }
+.proposal-checklist input[type="checkbox"] { flex: 0 0 auto; width: 1rem; height: 1rem; min-height: 0; margin: .15rem 0 0; accent-color: var(--accent); }
+.proposal-checklist .inline-link, .proposal-checklist .feedback { display: inline-block; margin: 8px 0 6px; font-size: .86rem; }
+.proposal-checklist .review-hint { margin: 0 0 5px; font-size: .86rem; }
+.proposal-checklist .review-hint code { display: block; color: #eef5f5; overflow-wrap: anywhere; }
 .feedback { color: #bacbce; line-height: 1.55; margin: 12px 0 0; font-size: .88rem; overflow-wrap: anywhere; }
 .feedback[data-error="true"] { color: #ffb7a8; }
 details { border-top: 1px solid var(--stroke); margin-top: 18px; padding-top: 14px; }
@@ -122,6 +132,8 @@ dialog .feedback { min-height: 1rem; }
   .intro-art { opacity: .52; width: 40%; right: -4%; }
   .intro > p:last-of-type { position: relative; max-width: 28rem; }
   .workspace, .guide-steps { grid-template-columns: 1fr; }
+  .connected-addresses > div { flex-direction: column; gap: 5px; }
+  .connected-addresses dd { justify-content: flex-start; text-align: left; }
   .empty { min-height: 140px; }
 }
 @media (max-width: 420px) {

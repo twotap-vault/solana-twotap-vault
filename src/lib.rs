@@ -5,33 +5,37 @@ use solana_program::{
     entrypoint,
     entrypoint::ProgramResult,
     instruction::{get_stack_height, TRANSACTION_LEVEL_STACK_HEIGHT},
+    msg,
     program::invoke_signed,
     program_error::ProgramError,
+    program_pack::Pack,
     pubkey::Pubkey,
     rent::Rent,
-    sysvar::{instructions::load_instruction_at_checked, Sysvar},
+    sysvar::{instructions::load_instruction_at_checked, slot_hashes, Sysvar},
 };
 use solana_system_interface::{instruction as system_instruction, program as system_program};
 use std::slice::Iter;
 
 mod staking;
+mod tokens;
 
 entrypoint!(process_instruction);
 
 const VAULT_SEED: &[u8] = b"vault";
 const TREASURY_SEED: &[u8] = b"treasury";
-const DELAY_SECONDS: i64 = 90;
-const PROPOSAL_LIFETIME_SECONDS: i64 = 60 * 60;
+const DELAY_BLOCKS: usize = 250;
+const PROPOSAL_LIFETIME_SECONDS: i64 = 15 * 60;
 const MAGIC: [u8; 8] = *b"SOLVLT03";
 // Storage for a vault with the largest action (WithdrawStake).
 const STATE_LEN: usize = 8 + 32 + 4 * 8 + 1 + 1 + 8 + 32 + 8;
+const TOKEN_STATE_LEN: usize = STATE_LEN + 24;
 
 #[derive(BorshDeserialize, BorshSerialize)]
 pub enum VaultInstruction {
     Initialize,
     Propose { action: Action },
     Execute { id: u64 },
-    Cancel { id: u64 },
+    Reserved, // Keep the existing ManageStake instruction discriminator.
     ManageStake { action: StakeAction },
 }
 
@@ -43,6 +47,11 @@ pub enum Action {
     },
     WithdrawStake {
         stake_id: u64,
+        recipient: Pubkey,
+        amount: u64,
+    },
+    TransferToken {
+        mint: Pubkey,
         recipient: Pubkey,
         amount: u64,
     },
@@ -60,7 +69,8 @@ struct Vault {
     magic: [u8; 8],
     authority: Pubkey,
     id: u64,
-    not_before: i64,
+    // Older proposals store a Unix timestamp. New proposals store the bitwise complement of the slot.
+    delay_anchor: i64,
     expires_at: i64,
     last_stake_id: u64,
     action: Option<Action>,
@@ -121,7 +131,41 @@ pub fn process_instruction(
 
     match instruction {
         VaultInstruction::Propose { action } => {
-            vault.propose(action, config.key, Clock::get()?.unix_timestamp)?;
+            let token_mint = match &action {
+                Action::TransferToken { mint, .. } => Some(*mint),
+                _ => None,
+            };
+            vault.propose(action, config.key, &Clock::get()?)?;
+            let decimals = if let Some(mint) = token_mint {
+                let mint_account = next_account_info(accounts)?;
+                check_key(mint_account, &mint)?;
+                if mint_account.owner != &spl_token::ID {
+                    return Err(ProgramError::IncorrectProgramId);
+                }
+                let mint = spl_token::state::Mint::unpack(&mint_account.try_borrow_data()?)?;
+                let system = next_account_info(accounts)?;
+                check_key(system, &system_program::ID)?;
+                if config.data_len() < TOKEN_STATE_LEN {
+                    let top_up = Rent::get()?
+                        .minimum_balance(TOKEN_STATE_LEN)
+                        .saturating_sub(config.lamports());
+                    if top_up > 0 {
+                        solana_program::program::invoke(
+                            &system_instruction::transfer(authority.key, config.key, top_up),
+                            &[authority.clone(), config.clone(), system.clone()],
+                        )?;
+                    }
+                    config.resize(TOKEN_STATE_LEN)?;
+                }
+                mint.decimals
+            } else {
+                9 // SOL has nine decimal places.
+            };
+            save(config, &vault)?;
+            if let Some(action) = &vault.action {
+                log_proposal(vault.id, action, decimals);
+            }
+            return Ok(());
         }
         VaultInstruction::Execute { id } => {
             let action = vault.check_live(id, Clock::get()?.unix_timestamp)?;
@@ -132,15 +176,15 @@ pub fn process_instruction(
             {
                 return Err(VaultError::DurableNonce.into());
             }
+            if vault.delay_anchor < 0 {
+                check_block_delay(next_account_info(accounts)?, (!vault.delay_anchor) as u64)?;
+            }
 
             let wallet = Wallet::load(program_id, config.key, accounts)?;
-            wallet.execute(action, accounts)?;
+            wallet.execute(action, authority, accounts)?;
             vault.action = None;
         }
-        VaultInstruction::Cancel { id } => {
-            vault.check_id(id)?;
-            vault.action = None;
-        }
+        VaultInstruction::Reserved => return Err(ProgramError::InvalidInstructionData),
         VaultInstruction::ManageStake { action } => {
             let wallet = Wallet::load(program_id, config.key, accounts)?;
             match action {
@@ -192,7 +236,7 @@ fn initialize<'a>(
             magic: MAGIC,
             authority: *authority.key,
             id: 0,
-            not_before: 0,
+            delay_anchor: 0,
             expires_at: 0,
             last_stake_id: 0,
             action: None,
@@ -246,6 +290,43 @@ fn check_key(account: &AccountInfo, expected: &Pubkey) -> ProgramResult {
     Ok(())
 }
 
+fn display_amount(amount: u64, decimals: u8) -> String {
+    let decimals = usize::from(decimals);
+    let digits = format!("{amount:0>width$}", width = decimals + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - decimals);
+    let fraction = fraction.trim_end_matches('0');
+    if fraction.is_empty() {
+        whole.to_owned()
+    } else {
+        format!("{whole}.{fraction}")
+    }
+}
+
+fn log_proposal(id: u64, action: &Action, decimals: u8) {
+    match action {
+        Action::Transfer { recipient, amount } => msg!(
+            "TwoTap Vault proposal #{id}: withdraw {} SOL to {recipient}",
+            display_amount(*amount, decimals)
+        ),
+        Action::WithdrawStake {
+            stake_id,
+            recipient,
+            amount,
+        } => msg!(
+            "TwoTap Vault proposal #{id}: withdraw {} SOL from stake #{stake_id} to {recipient}",
+            display_amount(*amount, decimals)
+        ),
+        Action::TransferToken {
+            mint,
+            recipient,
+            amount,
+        } => msg!(
+            "TwoTap Vault proposal #{id}: withdraw {} tokens (mint {mint}) to {recipient}",
+            display_amount(*amount, decimals)
+        ),
+    }
+}
+
 struct Wallet<'a, 'info> {
     program_id: &'a Pubkey,
     config: &'a Pubkey,
@@ -278,7 +359,12 @@ impl<'a, 'info> Wallet<'a, 'info> {
         [TREASURY_SEED, self.config.as_ref(), &self.treasury_bump]
     }
 
-    fn execute(&self, action: &Action, accounts: &mut Iter<AccountInfo<'info>>) -> ProgramResult {
+    fn execute(
+        &self,
+        action: &Action,
+        authority: &AccountInfo<'info>,
+        accounts: &mut Iter<AccountInfo<'info>>,
+    ) -> ProgramResult {
         match action {
             Action::Transfer { recipient, amount } => {
                 let destination = next_account_info(accounts)?;
@@ -296,18 +382,46 @@ impl<'a, 'info> Wallet<'a, 'info> {
                 recipient,
                 amount,
             } => self.withdraw_stake(*stake_id, recipient, *amount, accounts),
+            Action::TransferToken {
+                mint,
+                recipient,
+                amount,
+            } => self.transfer_token(authority, mint, recipient, *amount, accounts),
         }
     }
 }
 
+fn check_block_delay(history: &AccountInfo, proposed_slot: u64) -> ProgramResult {
+    check_key(history, &slot_hashes::ID)?;
+    let data = history.try_borrow_data()?;
+    // SlotHashes encodes a u64 count and descending (u64 slot, 32-byte hash) entries.
+    const COUNT_LEN: usize = 8;
+    const ENTRY_LEN: usize = 8 + 32;
+    const INDEX: usize = COUNT_LEN + (DELAY_BLOCKS - 1) * ENTRY_LEN;
+    let read_u64 = |offset| {
+        data.get(offset..offset + 8)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u64::from_le_bytes)
+            .ok_or(ProgramError::InvalidAccountData)
+    };
+    if read_u64(0)? < DELAY_BLOCKS as u64 || read_u64(INDEX)? <= proposed_slot {
+        return Err(VaultError::TooEarly.into());
+    }
+    Ok(())
+}
+
 impl Vault {
-    fn propose(&mut self, action: Action, config: &Pubkey, now: i64) -> ProgramResult {
+    fn propose(&mut self, action: Action, config: &Pubkey, clock: &Clock) -> ProgramResult {
+        let now = clock.unix_timestamp;
         if self.action.is_some() && now < self.expires_at {
             return Err(VaultError::PendingProposal.into());
         }
         let (recipient, amount) = match &action {
             Action::Transfer { recipient, amount }
             | Action::WithdrawStake {
+                recipient, amount, ..
+            }
+            | Action::TransferToken {
                 recipient, amount, ..
             } => (recipient, amount),
         };
@@ -318,9 +432,8 @@ impl Vault {
             .id
             .checked_add(1)
             .ok_or(ProgramError::ArithmeticOverflow)?;
-        self.not_before = now
-            .checked_add(DELAY_SECONDS)
-            .ok_or(ProgramError::ArithmeticOverflow)?;
+        let slot = i64::try_from(clock.slot).map_err(|_| ProgramError::ArithmeticOverflow)?;
+        self.delay_anchor = !slot;
         self.expires_at = now
             .checked_add(PROPOSAL_LIFETIME_SECONDS)
             .ok_or(ProgramError::ArithmeticOverflow)?;
@@ -337,7 +450,7 @@ impl Vault {
 
     fn check_live(&self, id: u64, now: i64) -> Result<&Action, ProgramError> {
         let action = self.check_id(id)?;
-        if now < self.not_before {
+        if self.delay_anchor >= 0 && now < self.delay_anchor {
             return Err(VaultError::TooEarly.into());
         }
         if now >= self.expires_at {

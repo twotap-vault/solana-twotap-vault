@@ -41,24 +41,27 @@
       </div>
       <div class="balance">
         <div><span class="balance-label">Available balance</span><p><strong id="balance">12.50</strong> <span>SOL</span></p></div>
-        <div class="balance-actions">
-          <button class="button subtle" id="address" hidden>Copy deposit address</button>
-          <button class="button subtle" id="refresh" hidden>Refresh</button>
-        </div>
+        <button class="button subtle" id="refresh" hidden>Refresh</button>
       </div>
+      <dl id="connected-addresses" class="connected-addresses" hidden>
+        <div><dt>Connected wallet</dt><dd><code id="wallet-address"></code></dd></div>
+        <div><dt>Vault deposit address</dt><dd><code id="vault-address"></code><button class="button subtle" id="address" type="button" aria-label="Copy vault deposit address">Copy</button></dd></div>
+      </dl>
       <div class="workspace">
         <article class="pane">
           <h3 id="form-heading">New withdrawal</h3>
           <p id="form-note">Set the amount and recipient. The first approval records a proposal.</p>
           <form id="proposal-form">
             <label for="operation">Source</label>
-            <select id="operation"><option value="transfer">Available SOL</option><option value="withdrawStake">Stake account</option></select>
+            <select id="operation"><option value="transfer">Available SOL</option><option value="withdrawStake">Stake account</option><option value="transferToken" disabled>SPL token</option></select>
             <label id="stake-id-label" for="withdraw-stake-id" hidden>Stake account ID</label>
             <input id="withdraw-stake-id" inputmode="numeric" placeholder="1" hidden>
+            <label id="token-mint-label" for="token-mint" hidden>SPL token mint</label>
+            <input id="token-mint" autocomplete="off" spellcheck="false" placeholder="Mint address" hidden>
             <label for="recipient">Recipient address</label>
             <input id="recipient" name="recipient" autocomplete="off" spellcheck="false" placeholder="Solana address" required>
             <label for="amount">Amount</label>
-            <div class="amount"><input id="amount" name="amount" inputmode="decimal" placeholder="0.00" required><span>SOL</span></div>
+            <div class="amount"><input id="amount" name="amount" inputmode="decimal" placeholder="0.00" required><span id="amount-unit">SOL</span></div>
             <button class="button primary wide" id="review-propose" type="submit">Preview proposal</button>
           </form>
           <button class="button primary" id="initialize" hidden>Preview vault setup</button>
@@ -73,12 +76,27 @@
             <dl>
               <div><dt>Amount</dt><dd id="pending-amount"></dd></div>
               <div><dt>From</dt><dd id="pending-source"></dd></div>
+              <div class="address-line" id="pending-mint-row" hidden><dt>Token mint</dt><dd id="pending-mint"></dd></div>
               <div class="address-line"><dt>Recipient</dt><dd id="pending-recipient"></dd></div>
               <div><dt id="time-label">Ready in</dt><dd id="pending-time"></dd></div>
             </dl>
+            <fieldset class="proposal-checklist" id="proposal-checklist" hidden>
+              <legend>Verify before signing</legend>
+              <div id="explorer-check" hidden>
+                <p class="review-hint">Use Solana Explorer on another device if possible. If you only have this device, open Explorer in a separate browser app and leave the wallet's built-in browser.</p>
+                <p class="review-hint">You can start from a Telegram alert or look up your saved vault state address in Explorer.</p>
+                <p class="review-hint">Vault state address <code id="review-vault-state"></code></p>
+                <a id="proposal-explorer" class="inline-link" target="_blank" rel="noopener noreferrer" hidden>Open proposal in Solana Explorer</a>
+                <p id="proposal-link-status" class="feedback" role="status" hidden></p>
+              </div>
+              <label>
+                <input id="review-explorer-confirmed" type="checkbox" disabled>
+                <span id="review-confirmation-text">I verified in Solana Explorer that the proposal succeeded and is finalized. The amount, full recipient address, and token mint (if applicable) match what I intended.</span>
+                <span id="demo-confirmation-text" hidden>I checked the demo amount and recipient.</span>
+              </label>
+            </fieldset>
             <div class="action-row">
               <button class="button primary" id="review-execute">Preview execution</button>
-              <button class="button subtle" id="cancel">Cancel</button>
             </div>
             <button class="text-button" id="demo-skip" hidden>Skip wait in demo</button>
           </div>
@@ -90,6 +108,9 @@
         <form id="stake-form">
           <label for="stake-action">Operation</label>
           <select id="stake-action"><option value="delegate">Delegate SOL</option><option value="deactivate">Deactivate stake</option><option value="return">Return SOL to vault</option></select>
+          <label id="validator-label" for="validator">Active validators by commission</label>
+          <select id="validator" aria-describedby="validator-status" disabled><option value="">Enter a vote address</option></select>
+          <p id="validator-status" class="validator-status" role="status" hidden></p>
           <label for="stake-target" id="stake-target-label">Validator vote address</label>
           <input id="stake-target" autocomplete="off" spellcheck="false" required>
           <label for="stake-amount" id="stake-amount-label">Amount in SOL</label>
@@ -102,8 +123,8 @@
       <h2 id="guide-title">How a withdrawal works</h2>
       <div class="guide-steps">
         <article><span>First approval</span><h3>Create a proposal</h3><p>Record the exact amount and recipient on Solana. Your balance stays in the vault.</p></article>
-        <article><span>90-second pause</span><h3>Check the details</h3><p>Read the saved proposal and compare it with the transfer you intended.</p></article>
-        <article><span>Second approval</span><h3>Execute the transfer</h3><p>Review the simulated result and approve execution before the proposal expires at one hour.</p></article>
+        <article><span>250-block pause</span><h3>Check the details</h3><p>Compare the saved amount and recipient with your intent in Solana Explorer. If they differ, stop signing and let the proposal expire. For alerts on supported networks, track the public wallet address with <a class="inline-link" href="https://t.me/EVMTrackerBot" target="_blank" rel="noopener noreferrer">@EVMTrackerBot</a>.</p></article>
+        <article><span>Second approval</span><h3>Execute the transfer</h3><p>Review the simulated result and approve execution within 15 minutes of creating the proposal.</p></article>
       </div>
     </section>
     <footer><span>TwoTap Vault</span><span>Devnet preview</span><a href="https://github.com/twotap-vault/solana-twotap-vault">View source</a></footer>

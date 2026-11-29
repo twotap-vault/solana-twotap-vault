@@ -1,12 +1,19 @@
 import './style.css';
 import { PublicKey } from '@solana/web3.js';
 import { toCanvas } from 'qrcode';
-import { connectWallet, DEVNET_RPC, lamports, restoreWallet, simulate, snapshot, sol, submit } from './chain.js';
+import { DELAY_BLOCKS, PROPOSAL_LIFETIME_SECONDS, proposalInstruction, tokenAddress } from '../client.mjs';
+import {
+  connectWallet, DEVNET_RPC, findProposalSignature, formatToken, lamports, restoreWallet, simulate, snapshot, sol, stakingValidators,
+  submit, tokenBalance, tokenDecimals, tokenUnits,
+} from './chain.js';
 
 const element = (id) => document.getElementById(id);
 const preview = element('preview');
 const settings = element('settings');
+const recipientInput = element('recipient');
 const demo = { id: 0n, balance: 12_500_000_000n, offset: 0, proposal: null };
+const demoBlocksPerSecond = 5;
+const demoDelaySeconds = DELAY_BLOCKS / demoBlocksPerSecond;
 const exampleRecipient = 'Vote111111111111111111111111111111111111111';
 const connectionKey = 'two-tap-vault:devnet-connection';
 let wallet;
@@ -19,6 +26,13 @@ let refreshing;
 let restoring = false;
 let pairingUri = '';
 let removeSessionListeners;
+const validatorSelect = element('validator');
+const validatorStatus = element('validator-status');
+let validatorWallet;
+const explorerConfirmed = element('review-explorer-confirmed');
+const proposalExplorer = element('proposal-explorer');
+const proposalLinkStatus = element('proposal-link-status');
+let proposalReview;
 
 function feedback(text, error = false, id = 'feedback') {
   const target = element(id);
@@ -28,6 +42,10 @@ function feedback(text, error = false, id = 'feedback') {
 
 function errorText(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+function transactionExplorerUrl(signature) {
+  return 'https://explorer.solana.com/tx/' + encodeURIComponent(signature) + '?cluster=devnet';
 }
 
 function networkNow() {
@@ -46,18 +64,79 @@ function duration(seconds) {
   return Math.floor(amount / 60) + ':' + String(amount % 60).padStart(2, '0');
 }
 
+function proposalWait(proposal, now) {
+  if (!wallet) return Math.max(0, (Number(proposal.notBefore) - now) * demoBlocksPerSecond);
+  if (proposal.proposedSlot !== null) return current.blocksRemaining;
+  return Math.max(0, Number(proposal.notBefore) - now);
+}
+
+function syncProposalReview(proposal) {
+  const key = proposal && [
+    proposal.id, proposal.proposedSlot, proposal.expiresAt, proposal.action.kind,
+    proposal.action.recipient.toBase58(), proposal.action.amount, proposal.action.stakeId,
+    proposal.action.mint?.toBase58(),
+  ].join(':');
+  if (!key && !proposalReview) return;
+  if (proposalReview?.key === key && proposalReview?.wallet === wallet) return;
+  proposalReview = key ? { key, wallet } : undefined;
+  explorerConfirmed.checked = false;
+  explorerConfirmed.disabled = !!wallet;
+  proposalExplorer.hidden = true;
+  proposalExplorer.removeAttribute('href');
+  proposalLinkStatus.textContent = '';
+  proposalLinkStatus.hidden = true;
+}
+
+async function loadProposalLink(connected, proposal) {
+  const review = proposalReview;
+  if (!review || review.signature || review.loading) return;
+  review.loading = true;
+  proposalLinkStatus.textContent = 'Checking finality and finding the proposal transaction…';
+  proposalLinkStatus.hidden = false;
+  try {
+    const signature = await findProposalSignature(connected, proposal);
+    if (review !== proposalReview) return;
+    if (!signature) {
+      proposalLinkStatus.textContent = 'Waiting for the finalized proposal transaction.';
+      return;
+    }
+    review.signature = signature;
+    proposalExplorer.href = transactionExplorerUrl(signature);
+    proposalExplorer.hidden = false;
+    explorerConfirmed.disabled = false;
+    proposalLinkStatus.textContent = '';
+    proposalLinkStatus.hidden = true;
+  } catch {
+    if (review === proposalReview) {
+      proposalLinkStatus.textContent = 'Could not find the proposal transaction. Refresh to retry.';
+    }
+  } finally {
+    review.loading = false;
+  }
+}
+
+function reviewConfirmed() {
+  return explorerConfirmed.checked && (!wallet || !!proposalReview?.signature);
+}
+
 function render() {
   const initialized = !wallet || !!current?.state;
   const proposal = activeProposal();
   const now = networkNow();
   const pending = proposal && now < Number(proposal.expiresAt);
-  const ready = pending && now >= Number(proposal.notBefore);
+  const wait = pending ? proposalWait(proposal, now) : null;
+  const ready = pending && wait === 0;
+  syncProposalReview(pending ? proposal : null);
+  element('proposal-checklist').hidden = !pending;
+  element('explorer-check').hidden = !wallet;
+  element('review-confirmation-text').hidden = !wallet;
+  element('demo-confirmation-text').hidden = !!wallet;
 
   const balance = wallet ? current?.balance : demo.balance;
   element('balance').textContent = balance === undefined ? '—' : sol(balance, 2);
   element('mode').lastChild.textContent = wallet ? ' Devnet connected' : ' Demo mode';
   element('connect').textContent = wallet ? 'Disconnect wallet' : 'Connect wallet';
-  element('address').hidden = !wallet || !initialized;
+  element('connected-addresses').hidden = !wallet;
   element('refresh').hidden = !wallet;
   element('staking').hidden = !wallet || !initialized;
   element('proposal-form').hidden = !initialized;
@@ -67,40 +146,53 @@ function render() {
     ? 'Set the amount and recipient. The first approval records a proposal.'
     : 'Create a vault tied to the connected wallet to use this program.';
   element('operation').options[1].disabled = !wallet;
+  element('operation').options[2].disabled = !wallet;
   const withdrawStake = element('operation').value === 'withdrawStake';
+  const withdrawToken = element('operation').value === 'transferToken';
   element('stake-id-label').hidden = !withdrawStake;
   element('withdraw-stake-id').hidden = !withdrawStake;
   element('withdraw-stake-id').required = withdrawStake;
+  element('token-mint-label').hidden = !withdrawToken;
+  element('token-mint').hidden = !withdrawToken;
+  element('token-mint').required = withdrawToken;
+  element('amount-unit').textContent = withdrawToken ? 'Tokens' : 'SOL';
   element('review-propose').disabled = !!pending;
   element('empty').hidden = !!proposal;
   element('pending-detail').hidden = !proposal;
   element('pending-badge').textContent = !proposal ? 'No proposal'
-    : !pending ? 'Expired' : ready ? 'Ready to execute' : 'Waiting';
+    : !pending ? 'Expired' : !ready ? 'Waiting' : reviewConfirmed() ? 'Ready to execute' : 'Review required';
   if (!proposal) return;
   const { action } = proposal;
-  element('pending-amount').textContent = sol(action.amount) + ' SOL';
+  element('pending-amount').textContent = displayAmount(action, current?.tokenDecimals);
   element('pending-recipient').textContent = action.recipient.toBase58();
-  element('pending-source').textContent = action.kind === 'transfer'
-    ? 'Available SOL' : 'Stake #' + action.stakeId;
-  element('time-label').textContent = !pending ? 'Window' : ready ? 'Expires in' : 'Ready in';
-  element('pending-time').textContent = !pending ? 'Closed'
-    : duration(Number(ready ? proposal.expiresAt : proposal.notBefore) - now);
-  element('review-execute').disabled = !ready;
+  element('pending-source').textContent = actionSource(action);
+  element('pending-mint-row').hidden = !action.mint;
+  element('pending-mint').textContent = action.mint?.toBase58() || '';
+  const waitingForBlocks = pending && !ready && (!wallet || proposal.proposedSlot !== null);
+  element('time-label').textContent = !pending ? 'Window' : ready ? 'Expires in'
+    : waitingForBlocks ? 'Blocks remaining' : 'Ready in';
+  element('pending-time').textContent = !pending ? 'Closed' : ready ? duration(Number(proposal.expiresAt) - now)
+    : waitingForBlocks ? String(wait) : duration(wait);
+  element('review-execute').disabled = !ready || !reviewConfirmed();
   element('demo-skip').hidden = !!wallet || !pending || !!ready;
 }
 
 async function refresh() {
   const connected = wallet;
-  if (!connected || refreshing === connected) return;
-  refreshing = connected;
+  if (!connected) return;
+  if (refreshing?.wallet === connected) return refreshing.promise;
+  const promise = snapshot(connected);
+  refreshing = { wallet: connected, promise };
   try {
-    const state = await snapshot(connected);
+    const state = await promise;
     if (wallet !== connected) return;
     current = state;
     snapshotTime = performance.now();
     render();
+    const proposal = activeProposal();
+    if (proposalReview && proposal) loadProposalLink(connected, proposal);
   } finally {
-    if (refreshing === connected) refreshing = undefined;
+    if (refreshing?.promise === promise) refreshing = undefined;
   }
 }
 
@@ -134,8 +226,13 @@ function forgetConnection(topic) {
 function useWallet(connected) {
   wallet = connected;
   current = undefined;
-  element('recipient').value = '';
+  recipientInput.value = '';
+  recipientInput.required = false;
+  recipientInput.placeholder = 'Defaults to connected wallet';
   element('amount').value = '';
+  element('wallet-address').textContent = connected.owner.toBase58();
+  element('vault-address').textContent = connected.client.treasury.toBase58();
+  element('review-vault-state').textContent = connected.client.config.toBase58();
   const { signClient, session } = connected;
   const endSession = ({ topic }) => {
     if (wallet === connected && topic === session.topic) disconnect();
@@ -147,6 +244,7 @@ function useWallet(connected) {
     signClient.off('session_expire', endSession);
   };
   render();
+  if (element('staking').open) loadValidators();
 }
 
 function disconnect() {
@@ -156,8 +254,17 @@ function disconnect() {
   wallet = undefined;
   current = undefined;
   prepared = undefined;
+  validatorWallet = undefined;
+  validatorSelect.options.length = 1;
+  validatorSelect.disabled = true;
+  validatorStatus.textContent = '';
+  validatorStatus.hidden = true;
+  element('wallet-address').textContent = '';
+  element('vault-address').textContent = '';
   element('operation').value = 'transfer';
-  element('recipient').value = exampleRecipient;
+  recipientInput.value = exampleRecipient;
+  recipientInput.required = true;
+  recipientInput.placeholder = 'Solana address';
   element('amount').value = '2';
   demo.proposal = null;
   render();
@@ -194,6 +301,7 @@ async function review({ title, note, details, instruction, expectation, confirmD
         row('Fee', sol(result.fee) + ' SOL'),
         row('Fee payer', connected.owner.toBase58()),
       );
+      if (result.rent > 0n) element('preview-details').append(row('Account rent deposit', sol(result.rent) + ' SOL'));
       feedback('Simulation passed. Confirm to send this transaction to your wallet.', false, 'preview-status');
     }
     prepared = { connected, result, confirmDemo };
@@ -210,41 +318,71 @@ function readStakeId(input) {
   return id;
 }
 
-function actionDetails(action) {
-  return [
-    ['Amount', sol(action.amount) + ' SOL'],
-    ['From', action.kind === 'transfer' ? 'Available SOL' : 'Stake #' + action.stakeId],
+function displayAmount(action, decimals) {
+  return action.mint ? formatToken(action.amount, decimals) + ' tokens' : sol(action.amount) + ' SOL';
+}
+
+function actionSource(action) {
+  if (action.mint) return 'Vault token account';
+  return action.kind === 'transfer' ? 'Available SOL' : 'Stake #' + action.stakeId;
+}
+
+function actionDetails(action, decimals) {
+  const details = [
+    ['Amount', displayAmount(action, decimals)],
+    ['From', actionSource(action)],
     ['Recipient', action.recipient.toBase58()],
   ];
+  if (action.mint) details.push(['Token mint', action.mint.toBase58()]);
+  return details;
 }
 
 element('proposal-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   try {
-    const recipient = new PublicKey(element('recipient').value.trim());
-    const amount = lamports(element('amount').value.trim());
+    const address = recipientInput.value.trim();
+    const recipient = address ? new PublicKey(address) : wallet?.owner;
+    if (!recipient) throw new Error('Enter a recipient address.');
     const kind = element('operation').value;
+    const connected = wallet;
+    const inputAmount = element('amount').value.trim();
+    const mint = kind === 'transferToken' ? new PublicKey(element('token-mint').value.trim()) : null;
+    const client = connected?.client;
+    if (mint && !client) throw new Error('Connect a wallet to withdraw SPL tokens.');
+    const [decimals, availableTokens] = mint ? await Promise.all([
+      tokenDecimals(connected.connection, mint),
+      tokenBalance(connected.connection, tokenAddress(client.treasury, mint)),
+    ]) : [null, null];
+    if (wallet !== connected) return;
+    const amount = mint ? tokenUnits(inputAmount, decimals) : lamports(inputAmount);
     const stakeId = kind === 'withdrawStake' ? readStakeId(element('withdraw-stake-id').value.trim()) : null;
-    const action = { recipient, amount, kind, stakeId };
-    const client = wallet?.client;
+    const action = { recipient, amount, kind, stakeId, mint };
     if (client && (recipient.equals(client.config) || recipient.equals(client.treasury))) {
       throw new Error('Choose a destination outside this vault.');
     }
     if (kind === 'transfer' && amount > (wallet ? current?.balance ?? 0n : demo.balance)) {
       throw new Error('The vault does not have enough available SOL for this amount.');
     }
+    if (mint && amount > availableTokens) throw new Error('The vault does not have enough of this token.');
     if (activeProposal() && networkNow() < Number(activeProposal().expiresAt)) {
-      throw new Error('Complete or cancel the active withdrawal first.');
+      throw new Error('An active withdrawal proposal already exists.');
     }
     await review({
       title: 'Review withdrawal proposal',
       note: 'This records the request. The amount stays in the vault until a second approval.',
-      details: [...actionDetails(action), ['Execution opens', '90 seconds after approval'], ['Request expires', 'One hour after approval']],
-      instruction: kind === 'transfer' ? client?.proposeTransfer(recipient, amount)
-        : client?.proposeWithdrawStake(stakeId, recipient, amount),
+      details: [
+        ...actionDetails(action, decimals),
+        ['Execution opens', wallet ? 'Countdown appears after confirmation' : DELAY_BLOCKS + ' blocks after approval'],
+        ['Request expires', wallet ? 'Shown after confirmation' : '15 minutes after approval'],
+      ],
+      instruction: client ? proposalInstruction(client, action) : undefined,
+      expectation: mint ? { kind: 'proposeToken' } : undefined,
       confirmDemo() {
         const now = BigInt(networkNow());
-        demo.proposal = { id: ++demo.id, action, notBefore: now + 90n, expiresAt: now + 3600n };
+        demo.proposal = {
+          id: ++demo.id, action, notBefore: now + BigInt(demoDelaySeconds),
+          expiresAt: now + BigInt(PROPOSAL_LIFETIME_SECONDS),
+        };
         feedback('Demo proposal created. Review the saved details before executing.');
       },
     });
@@ -257,23 +395,30 @@ element('review-execute').addEventListener('click', async () => {
   try {
     await refresh();
     const proposal = activeProposal();
-    if (!proposal || networkNow() < Number(proposal.notBefore) || networkNow() >= Number(proposal.expiresAt)) {
+    const now = networkNow();
+    if (!proposal || proposalWait(proposal, now) !== 0 || now >= Number(proposal.expiresAt)) {
       throw new Error('This proposal is outside its execution window.');
     }
+    if (!reviewConfirmed()) throw new Error('Verify the proposal before signing.');
     const { action, id } = proposal;
     const client = wallet?.client;
-    const source = action.kind === 'transfer' ? client?.treasury : client?.stakeAddress(action.stakeId);
+    const source = action.mint ? tokenAddress(client.treasury, action.mint)
+      : action.kind === 'transfer' ? client?.treasury : client?.stakeAddress(action.stakeId);
+    const transferDestination = action.mint ? tokenAddress(action.recipient, action.mint) : action.recipient;
+    const amount = displayAmount(action, current?.tokenDecimals);
+    const details = [
+      ['Proposal', '#' + id],
+      [actionSource(action), '−' + amount],
+      ['Recipient receives', '+' + amount],
+      ['Recipient', action.recipient.toBase58()],
+    ];
+    if (action.mint) details.push(['Token mint', action.mint.toBase58()]);
     await review({
       title: 'Review withdrawal execution',
       note: 'Compare the saved amount and full recipient address with your intended transfer.',
-      details: [
-        ['Proposal', '#' + id],
-        [action.kind === 'transfer' ? 'Available SOL' : 'Stake #' + action.stakeId, '−' + sol(action.amount) + ' SOL'],
-        ['Recipient receives', '+' + sol(action.amount) + ' SOL'],
-        ['Recipient', action.recipient.toBase58()],
-      ],
+      details,
       instruction: client?.execute(proposal),
-      expectation: { kind: 'execute', source, recipient: action.recipient, amount: action.amount },
+      expectation: { kind: action.mint ? 'executeToken' : 'execute', source, recipient: transferDestination, amount: action.amount },
       confirmDemo() {
         demo.balance -= action.amount;
         demo.proposal = null;
@@ -285,26 +430,12 @@ element('review-execute').addEventListener('click', async () => {
   }
 });
 
-element('cancel').addEventListener('click', async () => {
-  const proposal = activeProposal();
-  if (!proposal) return;
-  await review({
-    title: 'Cancel withdrawal?',
-    note: 'This removes the proposal so it can no longer execute.',
-    details: [['Proposal', '#' + proposal.id]],
-    instruction: wallet?.client.cancel(proposal.id),
-    confirmDemo() {
-      demo.proposal = null;
-      feedback('Demo proposal cancelled.');
-    },
-  });
-});
-
 element('demo-skip').addEventListener('click', () => {
   if (wallet || !demo.proposal) return;
   demo.offset += Math.max(0, Number(demo.proposal.notBefore) - networkNow());
   render();
 });
+explorerConfirmed.addEventListener('change', render);
 
 element('initialize').addEventListener('click', () => {
   if (!wallet) return;
@@ -348,13 +479,51 @@ element('stake-form').addEventListener('submit', async (event) => {
   }
 });
 
+async function loadValidators() {
+  const connected = wallet;
+  if (!connected || validatorWallet === connected || element('stake-action').value !== 'delegate') return;
+  validatorWallet = connected;
+  validatorStatus.textContent = 'Loading active validators…';
+  validatorStatus.hidden = false;
+  try {
+    const validators = await stakingValidators(connected.connection);
+    if (wallet !== connected) return;
+    validatorSelect.append(...validators.map(({ commissionBps, votePubkey }) =>
+      new Option(commissionBps / 100 + '% · ' + votePubkey, votePubkey),
+    ));
+    validatorSelect.disabled = validators.length === 0;
+    validatorStatus.textContent = validators.length ? '' : 'No active validators returned by the RPC.';
+  } catch {
+    if (wallet !== connected) return;
+    validatorWallet = undefined;
+    validatorStatus.textContent = 'Could not load validators. Enter a vote address below.';
+  } finally {
+    if (wallet === connected) {
+      validatorStatus.hidden = !validatorStatus.textContent || element('stake-action').value !== 'delegate';
+    }
+  }
+}
+
+element('staking').addEventListener('toggle', () => {
+  if (element('staking').open) loadValidators();
+});
+validatorSelect.addEventListener('change', () => {
+  element('stake-target').value = validatorSelect.value;
+});
+element('stake-target').addEventListener('input', () => { validatorSelect.value = ''; });
 element('stake-action').addEventListener('change', () => {
   const kind = element('stake-action').value;
-  element('stake-target-label').textContent = kind === 'delegate' ? 'Validator vote address' : 'Stake account ID';
+  const delegating = kind === 'delegate';
+  element('stake-target-label').textContent = delegating ? 'Validator vote address' : 'Stake account ID';
   element('stake-target').value = '';
+  validatorSelect.value = '';
+  validatorSelect.hidden = !delegating;
+  element('validator-label').hidden = !delegating;
+  validatorStatus.hidden = !delegating || !validatorStatus.textContent;
   element('stake-amount').required = kind !== 'deactivate';
   element('stake-amount').hidden = kind === 'deactivate';
   element('stake-amount-label').hidden = kind === 'deactivate';
+  if (delegating) loadValidators();
 });
 element('operation').addEventListener('change', render);
 
@@ -374,7 +543,7 @@ element('confirm').addEventListener('click', async () => {
       });
       feedback('Confirmed on devnet.');
       const explorer = document.createElement('a');
-      explorer.href = 'https://explorer.solana.com/tx/' + encodeURIComponent(broadcast) + '?cluster=devnet';
+      explorer.href = transactionExplorerUrl(broadcast);
       explorer.textContent = ' View transaction';
       element('feedback').append(explorer);
     } else {
@@ -513,8 +682,18 @@ element('refresh').addEventListener('click', async () => {
   }
 });
 
-element('recipient').value = exampleRecipient;
+recipientInput.value = exampleRecipient;
 element('amount').value = '2';
 render();
 restoreConnection();
 setInterval(render, 1000);
+setInterval(() => {
+  const proposal = wallet && activeProposal();
+  const waitingForBlocks = proposal?.proposedSlot !== null && current?.blocksRemaining > 0;
+  const waitingForLink = proposalReview && !proposalReview.signature && !proposalReview.loading;
+  if (proposal && (waitingForBlocks || waitingForLink) && networkNow() < Number(proposal.expiresAt)) {
+    refresh().catch(() => {
+      // Keep the last observed block count until the RPC responds again.
+    });
+  }
+}, 3000);
