@@ -9,6 +9,7 @@ use solana_program::{
     program::invoke_signed,
     program_error::ProgramError,
     program_pack::Pack,
+    pubkey,
     pubkey::Pubkey,
     rent::Rent,
     sysvar::{instructions::load_instruction_at_checked, slot_hashes, Sysvar},
@@ -320,10 +321,27 @@ fn log_proposal(id: u64, action: &Action, decimals: u8) {
             mint,
             recipient,
             amount,
-        } => msg!(
-            "TwoTap Vault proposal #{id}: withdraw {} tokens (mint {mint}) to {recipient}",
-            display_amount(*amount, decimals)
-        ),
+        } => {
+            let amount = display_amount(*amount, decimals);
+            // Only issuer-published mint addresses may use these tickers in trusted logs.
+            const USDC_MAINNET: Pubkey = pubkey!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+            const USDC_DEVNET: Pubkey = pubkey!("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+            const USDT_MAINNET: Pubkey = pubkey!("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB");
+            match *mint {
+                USDC_MAINNET | USDC_DEVNET => {
+                    msg!("TwoTap Vault proposal #{id}: withdraw {} USDC to {recipient}", amount);
+                }
+                USDT_MAINNET => {
+                    msg!("TwoTap Vault proposal #{id}: withdraw {} USDT to {recipient}", amount);
+                }
+                _ => {
+                    msg!(
+                        "TwoTap Vault proposal #{id}: withdraw {} tokens (mint {mint}) to {recipient}",
+                        amount
+                    );
+                }
+            }
+        }
     }
 }
 

@@ -1,11 +1,11 @@
-import './style.css';
 import { PublicKey } from '@solana/web3.js';
 import { toCanvas } from 'qrcode';
 import { DELAY_BLOCKS, PROPOSAL_LIFETIME_SECONDS, proposalInstruction, tokenAddress } from '../client.mjs';
 import {
   connectWallet, DEVNET_RPC, findProposalSignature, formatToken, lamports, restoreWallet, simulate, snapshot, sol, stakingValidators,
-  submit, tokenBalance, tokenDecimals, tokenUnits,
+  submit, tokenBalance, tokenDecimals, tokenUnits, vaultTokens,
 } from './chain.js';
+import { tokenLogo } from './token-metadata.js';
 
 const element = (id) => document.getElementById(id);
 const preview = element('preview');
@@ -29,6 +29,12 @@ let removeSessionListeners;
 const validatorSelect = element('validator');
 const validatorStatus = element('validator-status');
 let validatorWallet;
+const sourceSelect = element('operation');
+const tokenSources = element('token-sources');
+const tokenStatus = element('token-source-status');
+const selectedTokenDetails = element('selected-token-details');
+let tokenChoices = new Map();
+let loadingTokensFor;
 const explorerConfirmed = element('review-explorer-confirmed');
 const proposalExplorer = element('proposal-explorer');
 const proposalLinkStatus = element('proposal-link-status');
@@ -119,6 +125,73 @@ function reviewConfirmed() {
   return explorerConfirmed.checked && (!wallet || !!proposalReview?.signature);
 }
 
+function tokenName(token) {
+  if (token.name && token.symbol && token.name !== token.symbol) return token.name + ' (' + token.symbol + ')';
+  return token.name || token.symbol || 'SPL token';
+}
+
+async function showSelectedToken() {
+  const token = tokenChoices.get(sourceSelect.value);
+  selectedTokenDetails.hidden = !token;
+  selectedTokenDetails.replaceChildren();
+  if (!token) return;
+  const icon = document.createElement('span');
+  icon.className = 'token-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = (token.symbol || token.name || 'SPL').slice(0, 2).toUpperCase();
+  const details = document.createElement('span');
+  details.className = 'token-details';
+  const name = document.createElement('strong');
+  name.textContent = tokenName(token);
+  const balance = document.createElement('small');
+  balance.textContent = 'Balance: ' + formatToken(token.balance, token.decimals);
+  const address = document.createElement('code');
+  address.textContent = token.mint.toBase58();
+  details.append(name, balance, address);
+  selectedTokenDetails.append(icon, details);
+  const logo = token.logo || await tokenLogo(token.uri);
+  if (!logo || !icon.isConnected) return;
+  const img = document.createElement('img');
+  img.alt = '';
+  img.crossOrigin = 'anonymous';
+  img.referrerPolicy = 'no-referrer';
+  img.addEventListener('load', () => icon.replaceChildren(img), { once: true });
+  img.src = logo;
+}
+
+async function loadVaultTokens() {
+  const connected = wallet;
+  if (!connected || loadingTokensFor === connected) return;
+  loadingTokensFor = connected;
+  tokenStatus.hidden = false;
+  tokenStatus.textContent = 'Loading vault tokens…';
+  try {
+    const tokens = await vaultTokens(connected);
+    if (wallet !== connected) return;
+    const previousSource = sourceSelect.value;
+    const selectedTokenRemoved = tokenChoices.has(previousSource)
+      && !tokens.some(({ mint }) => mint.toBase58() === previousSource);
+    tokenChoices = new Map(tokens.map((token) => [token.mint.toBase58(), token]));
+    tokenSources.replaceChildren(...[...tokenChoices].map(([mint, token]) => new Option(
+      token.logo ? token.symbol : tokenName(token) + ' · ' + mint.slice(0, 6) + '…', mint,
+    )));
+    tokenSources.hidden = tokens.length === 0;
+    sourceSelect.value = selectedTokenRemoved ? 'transfer' : previousSource;
+    if (selectedTokenRemoved) element('amount').value = '';
+    tokenStatus.textContent = selectedTokenRemoved ? 'The selected token is no longer available.' : '';
+    showSelectedToken();
+  } catch {
+    if (wallet !== connected) return;
+    tokenStatus.textContent = 'Could not refresh token balances. Use Refresh to try again.';
+  } finally {
+    if (loadingTokensFor === connected) loadingTokensFor = undefined;
+    if (wallet === connected) {
+      tokenStatus.hidden = !tokenStatus.textContent;
+      render();
+    }
+  }
+}
+
 function render() {
   const initialized = !wallet || !!current?.state;
   const proposal = activeProposal();
@@ -145,17 +218,13 @@ function render() {
   element('form-note').textContent = initialized
     ? 'Set the amount and recipient. The first approval records a proposal.'
     : 'Create a vault tied to the connected wallet to use this program.';
-  element('operation').options[1].disabled = !wallet;
-  element('operation').options[2].disabled = !wallet;
-  const withdrawStake = element('operation').value === 'withdrawStake';
-  const withdrawToken = element('operation').value === 'transferToken';
+  sourceSelect.options[1].disabled = !wallet;
+  const withdrawStake = sourceSelect.value === 'withdrawStake';
+  const token = tokenChoices.get(sourceSelect.value);
   element('stake-id-label').hidden = !withdrawStake;
   element('withdraw-stake-id').hidden = !withdrawStake;
   element('withdraw-stake-id').required = withdrawStake;
-  element('token-mint-label').hidden = !withdrawToken;
-  element('token-mint').hidden = !withdrawToken;
-  element('token-mint').required = withdrawToken;
-  element('amount-unit').textContent = withdrawToken ? 'Tokens' : 'SOL';
+  element('amount-unit').textContent = token?.logo ? token.symbol : token ? 'Tokens' : 'SOL';
   element('review-propose').disabled = !!pending;
   element('empty').hidden = !!proposal;
   element('pending-detail').hidden = !proposal;
@@ -244,6 +313,7 @@ function useWallet(connected) {
     signClient.off('session_expire', endSession);
   };
   render();
+  loadVaultTokens();
   if (element('staking').open) loadValidators();
 }
 
@@ -259,9 +329,15 @@ function disconnect() {
   validatorSelect.disabled = true;
   validatorStatus.textContent = '';
   validatorStatus.hidden = true;
+  tokenChoices.clear();
+  tokenSources.replaceChildren();
+  tokenSources.hidden = true;
+  tokenStatus.textContent = '';
+  tokenStatus.hidden = true;
   element('wallet-address').textContent = '';
   element('vault-address').textContent = '';
-  element('operation').value = 'transfer';
+  sourceSelect.value = 'transfer';
+  showSelectedToken();
   recipientInput.value = exampleRecipient;
   recipientInput.required = true;
   recipientInput.placeholder = 'Solana address';
@@ -289,6 +365,8 @@ async function review({ title, note, details, instruction, expectation, confirmD
   element('preview-title').textContent = title;
   element('preview-note').textContent = note;
   element('preview-details').replaceChildren(...details.map(([label, value]) => row(label, value)));
+  element('card-tap-warning').hidden = !connected;
+  element('confirm').setAttribute('aria-describedby', connected ? 'card-tap-warning' : 'preview-note');
   element('confirm').textContent = connected ? 'Open wallet to sign' : 'Confirm in demo';
   element('confirm').disabled = true;
   feedback(connected ? 'Simulating the unsigned transaction…' : 'Demo preview. No transaction will be sent.', false, 'preview-status');
@@ -343,17 +421,18 @@ element('proposal-form').addEventListener('submit', async (event) => {
     const address = recipientInput.value.trim();
     const recipient = address ? new PublicKey(address) : wallet?.owner;
     if (!recipient) throw new Error('Enter a recipient address.');
-    const kind = element('operation').value;
+    const source = sourceSelect.value;
+    const mint = tokenChoices.get(source)?.mint ?? null;
+    const kind = mint ? 'transferToken' : source;
     const connected = wallet;
     const inputAmount = element('amount').value.trim();
-    const mint = kind === 'transferToken' ? new PublicKey(element('token-mint').value.trim()) : null;
     const client = connected?.client;
     if (mint && !client) throw new Error('Connect a wallet to withdraw SPL tokens.');
     const [decimals, availableTokens] = mint ? await Promise.all([
       tokenDecimals(connected.connection, mint),
       tokenBalance(connected.connection, tokenAddress(client.treasury, mint)),
     ]) : [null, null];
-    if (wallet !== connected) return;
+    if (wallet !== connected || sourceSelect.value !== source) return;
     const amount = mint ? tokenUnits(inputAmount, decimals) : lamports(inputAmount);
     const stakeId = kind === 'withdrawStake' ? readStakeId(element('withdraw-stake-id').value.trim()) : null;
     const action = { recipient, amount, kind, stakeId, mint };
@@ -525,7 +604,11 @@ element('stake-action').addEventListener('change', () => {
   element('stake-amount-label').hidden = kind === 'deactivate';
   if (delegating) loadValidators();
 });
-element('operation').addEventListener('change', render);
+sourceSelect.addEventListener('change', () => {
+  if (wallet) element('amount').value = '';
+  showSelectedToken();
+  render();
+});
 
 element('confirm').addEventListener('click', async () => {
   if (!prepared || signing) return;
@@ -559,7 +642,7 @@ element('confirm').addEventListener('click', async () => {
     prepared = undefined;
     element('close-preview').disabled = false;
     if (connected) {
-      try { await refresh(); } catch (error) { feedback(errorText(error), true); }
+      try { await Promise.all([refresh(), loadVaultTokens()]); } catch (error) { feedback(errorText(error), true); }
     }
   }
 });
@@ -675,7 +758,7 @@ element('address').addEventListener('click', async () => {
 
 element('refresh').addEventListener('click', async () => {
   try {
-    await refresh();
+    await Promise.all([refresh(), loadVaultTokens()]);
     feedback('Vault state refreshed from devnet.');
   } catch (error) {
     feedback(errorText(error), true);

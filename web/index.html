@@ -3,10 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="TwoTap Vault lets you review a Solana withdrawal between two separate wallet approvals.">
-  <meta name="theme-color" content="#0b1116">
+  <meta name="description" content="Reduce the risk of losing Solana vault funds to blind signing without needing a multisig wallet. Review each withdrawal between two approvals with one hardware wallet key.">
+  <meta name="theme-color" content="#0a100f">
   <title>TwoTap Vault · Solana</title>
   <link rel="icon" href="./favicon.png" type="image/png">
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <header class="top">
@@ -15,6 +16,7 @@
       <nav aria-label="Main navigation">
         <a href="#vault" class="current">Vault</a>
         <a href="#guide">How it works</a>
+        <a href="#faq">FAQ</a>
         <a href="https://github.com/twotap-vault/solana-twotap-vault">Source code</a>
       </nav>
       <button id="connect" class="button outline">Connect wallet</button>
@@ -22,21 +24,22 @@
   </header>
   <main id="top" class="shell">
     <section class="intro">
-      <p class="eyebrow"><span></span> SOLANA · TWO-STEP APPROVAL</p>
-      <h1>Review before<br>the <em>second tap.</em></h1>
-      <p>TwoTap Vault lets you review a withdrawal on-chain in between two wallet approvals. Built for card-based hardware wallets like Tangem.</p>
-      <div class="intro-art" aria-hidden="true">
-        <div class="ring ring-outer"></div><div class="ring ring-inner"></div>
-        <div class="art-card back"><span></span></div>
-        <div class="art-card front"><div class="chip"></div><div class="mini-mark"></div><i></i></div>
+      <div class="intro-copy">
+        <p class="eyebrow">SOLANA · ONE KEY, TWO APPROVALS</p>
+        <h1>Review before<br>the <em>second tap.</em></h1>
+        <p class="intro-description">Reduce the risk of losing vault funds to blind signing without needing a multisig wallet. Review each withdrawal on Solana between two approvals with the same hardware wallet key, such as your Tangem card.</p>
+        <div class="intro-actions">
+          <a class="button primary" href="#vault">Open vault</a>
+          <a class="inline-link intro-faq" href="#faq">Can a compromised wallet drain the vault in one tap?</a>
+        </div>
+      </div>
+      <div class="intro-art">
+        <img src="./assets/wallet-cards.webp" width="1200" height="800" alt="" fetchpriority="high">
       </div>
     </section>
     <section class="vault" id="vault" aria-labelledby="vault-title">
       <div class="vault-head">
-        <div>
-          <p class="eyebrow">WALLET</p>
-          <h2 id="vault-title">Vault workspace</h2>
-        </div>
+        <h2 id="vault-title">Vault workspace</h2>
         <span class="badge" id="mode"><i></i> Demo mode</span>
       </div>
       <div class="balance">
@@ -53,11 +56,15 @@
           <p id="form-note">Set the amount and recipient. The first approval records a proposal.</p>
           <form id="proposal-form">
             <label for="operation">Source</label>
-            <select id="operation"><option value="transfer">Available SOL</option><option value="withdrawStake">Stake account</option><option value="transferToken" disabled>SPL token</option></select>
+            <select id="operation">
+              <option value="transfer">Available SOL</option>
+              <option value="withdrawStake" disabled>Stake account</option>
+              <optgroup id="token-sources" label="Tokens in the vault" hidden></optgroup>
+            </select>
+            <p id="token-source-status" class="token-source-status" role="status" hidden></p>
+            <div id="selected-token-details" class="selected-token-details" hidden></div>
             <label id="stake-id-label" for="withdraw-stake-id" hidden>Stake account ID</label>
             <input id="withdraw-stake-id" inputmode="numeric" placeholder="1" hidden>
-            <label id="token-mint-label" for="token-mint" hidden>SPL token mint</label>
-            <input id="token-mint" autocomplete="off" spellcheck="false" placeholder="Mint address" hidden>
             <label for="recipient">Recipient address</label>
             <input id="recipient" name="recipient" autocomplete="off" spellcheck="false" placeholder="Solana address" required>
             <label for="amount">Amount</label>
@@ -85,13 +92,14 @@
               <div id="explorer-check" hidden>
                 <p class="review-hint">Use Solana Explorer on another device if possible. If you only have this device, open Explorer in a separate browser app and leave the wallet's built-in browser.</p>
                 <p class="review-hint">You can start from a Telegram alert or look up your saved vault state address in Explorer.</p>
+                <p class="review-hint"><a class="inline-link" href="#unexpected-proposal">What to do if the proposal looks wrong</a></p>
                 <p class="review-hint">Vault state address <code id="review-vault-state"></code></p>
                 <a id="proposal-explorer" class="inline-link" target="_blank" rel="noopener noreferrer" hidden>Open proposal in Solana Explorer</a>
                 <p id="proposal-link-status" class="feedback" role="status" hidden></p>
               </div>
               <label>
                 <input id="review-explorer-confirmed" type="checkbox" disabled>
-                <span id="review-confirmation-text">I verified in Solana Explorer that the proposal succeeded and is finalized. The amount, full recipient address, and token mint (if applicable) match what I intended.</span>
+                <span id="review-confirmation-text">I verified in Solana Explorer that the proposal succeeded and is finalized. The amount, full recipient address, and token identity (if applicable) match what I intended.</span>
                 <span id="demo-confirmation-text" hidden>I checked the demo amount and recipient.</span>
               </label>
             </fieldset>
@@ -127,6 +135,43 @@
         <article><span>Second approval</span><h3>Execute the transfer</h3><p>Review the simulated result and approve execution within 15 minutes of creating the proposal.</p></article>
       </div>
     </section>
+    <section class="faq" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Blind signing FAQ</h2>
+      <details name="blind-signing-faq">
+        <summary>What if a compromised phone or wallet app signs a withdrawal and tries to execute it in the same tap?</summary>
+        <p>Malware may get signatures for both <code>propose</code> and <code>execute</code> while the card is still touching the phone. For a new proposal, the contract rejects execution until Solana has produced <strong>250 more blocks</strong>. If both instructions are in the same transaction, both are rolled back. In separate transactions, the proposal can succeed, but immediate execution fails and the funds stay in the vault.</p>
+        <p><strong>Tap briefly and remove the card as soon as signing finishes.</strong> If signing is still pending after 20 seconds, remove the card. Use the pause to check the proposal in Solana Explorer on a trusted device before signing again. If the proposal is unexpected, follow the steps <a class="inline-link" href="#unexpected-proposal">for an unexpected proposal</a>.</p>
+      </details>
+      <details name="blind-signing-faq">
+        <summary>Can malware save the second signature and use it later?</summary>
+        <p>An <code>execute</code> transaction signed with a recent blockhash from the proposal block or earlier expires before the pause ends. The contract also rejects durable nonces for execution. Keeping the card in range gives a compromised app more time to request a signature using a fresher blockhash that could still be valid when execution opens.</p>
+        <p>At five produced blocks per second, the 250-block pause takes about <strong>50 seconds</strong>, and a recent blockhash is valid for about <strong>30 seconds</strong>. The difference is about <strong>20 seconds</strong>. Block production varies, so treat 20 seconds as a cutoff for removing the card and keep each tap as short as possible. The contract counts blocks and cannot detect how long the card stays in range.</p>
+      </details>
+      <details name="blind-signing-faq">
+        <summary>What if I tap again while an unauthorized proposal is ready?</summary>
+        <p>Once the pause ends, one valid owner signature can execute the saved proposal before it expires. A compromised app could request that signature even if its screen shows a different action. If you suspect a compromise, skip the tap entirely. Resume signing only on a trusted device after you have verified the vault's state independently.</p>
+      </details>
+      <details name="blind-signing-faq">
+        <summary>What if I find a proposal I did not intend to create?</summary>
+        <p id="unexpected-proposal"><strong>Stop signing and remove the card.</strong> Ignore further requests from the suspect device, including any prompt that claims to cancel the proposal.</p>
+        <p>On a trusted device, use Solana Explorer to check whether the proposal has already executed. If it is still pending, leave it alone and verify that it expires. New proposals expire <strong>15 minutes after creation</strong>. If you find a successful <code>execute</code>, save its transaction signature and recipient address. A finalized transfer is irreversible.</p>
+        <p>Before using the vault again, disconnect the old WalletConnect session and pair again on a trusted device. If the owner key itself may have been exposed, move any remaining funds to a new vault controlled by a fresh key as soon as the old vault can accept a new proposal. Verify the destination independently before the second approval.</p>
+      </details>
+      <details name="blind-signing-faq">
+        <summary>How do I check independently of the app that asked me to sign?</summary>
+        <p>Use Solana Explorer on another trusted device. Look up the vault state address you saved when you set up the vault, or use a transaction link from a Telegram alert if one arrives. Check the network, <strong>Success</strong> and <strong>Finalized</strong> status, and the TwoTap Vault Program ID. In the program logs, match the amount, full recipient address, and token with what you intended. Stop if the transaction contains an instruction you did not expect.</p>
+        <p>If the concern is limited to the wallet app, a separate browser on the same phone is a fallback. If you suspect malware on the phone itself, do the check on another device. Treat alerts as a prompt to check Explorer. Check the vault even if you received no alert.</p>
+      </details>
+      <details name="blind-signing-faq">
+        <summary>Why use TwoTap Vault instead of Squads?</summary>
+        <p>Squads v4 is designed for policies such as 2-of-3, where two different member keys must approve a proposal. In a 1-of-1 setup with no time lock, the same key can approve the proposal and sign for immediate execution. Squads can delay execution with a configurable time lock after approval. The time lock checks when the proposal was approved and leaves signature expiry to Solana's normal transaction rules. <a class="inline-link" href="https://docs.squads.so/main/development/typescript/instructions/approve-proposal" target="_blank" rel="noopener noreferrer">Squads approval rules</a> · <a class="inline-link" href="https://github.com/Squads-Protocol/v4/blob/main/programs/squads_multisig_program/src/instructions/vault_transaction_execute.rs" target="_blank" rel="noopener noreferrer">Execution checks</a></p>
+        <p>TwoTap Vault is designed for one key on a card such as Tangem. The first signature records the withdrawal. The vault then requires 250 produced blocks before it accepts execution and rejects durable nonces for that step. An execution transaction using a blockhash from the proposal block or earlier expires during the pause. That gives you time to remove the card and verify the withdrawal independently before tapping again.</p>
+      </details>
+      <details name="blind-signing-faq">
+        <summary>Does the pause also protect SOL sitting in my connected wallet?</summary>
+        <p>The pause protects withdrawals from the vault. A signature can still authorize other instructions that spend assets held directly in the connected wallet. Check which wallet and balances a request affects before approving it.</p>
+      </details>
+    </section>
     <footer><span>TwoTap Vault</span><span>Devnet preview</span><a href="https://github.com/twotap-vault/solana-twotap-vault">View source</a></footer>
   </main>
 
@@ -154,6 +199,7 @@
     <p id="preview-note"></p>
     <dl id="preview-details"></dl>
     <p id="preview-status" class="feedback" role="status"></p>
+    <p class="card-tap-warning" id="card-tap-warning" hidden><strong>Using a wallet card?</strong> Tap briefly and remove it as soon as signing finishes. If signing is still pending after 20 seconds, remove the card.</p>
     <button class="button primary wide" id="confirm" type="button">Confirm</button>
   </dialog>
   <script type="module" src="./main.js"></script>

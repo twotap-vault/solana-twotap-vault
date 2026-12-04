@@ -231,6 +231,26 @@ test('a funded SPL token account can only transfer the proposed mint, amount and
   assert.equal(state().action.kind, 'transfer');
 });
 
+test('issuer-published USDC and USDT mints log only their verified ticker', () => {
+  for (const [address, ticker] of [
+    ['4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU', 'USDC'],
+    ['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'USDC'],
+    ['Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', 'USDT'],
+  ]) {
+    const { vm, client, recipient, send } = setup();
+    const data = Buffer.alloc(82);
+    data[44] = 6;
+    data[45] = 1;
+    vm.setAccount({
+      address, data, programAddress: TOKEN_PROGRAM_ID.toBase58(), executable: false,
+      lamports: vm.minimumBalanceForRentExemption(82n),
+    });
+    const logs = succeeded(send([client.proposeTokenTransfer(new PublicKey(address), recipient, 1_234_500n)])).logs();
+    assert.equal(logs.find((line) => line.includes('TwoTap Vault proposal')),
+      'Program log: TwoTap Vault proposal #1: withdraw 1.2345 ' + ticker + ' to ' + recipient);
+  }
+});
+
 test('an otherwise valid execution using a durable nonce is rejected', () => {
   const { vm, authority, payer, client, recipient, send, sign, setClock, state } = setup();
   const nonce = Keypair.generate();

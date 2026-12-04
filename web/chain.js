@@ -3,7 +3,8 @@ import bs58 from 'bs58';
 import {
   Connection, PublicKey, SYSVAR_SLOT_HASHES_PUBKEY, TransactionMessage, VersionedTransaction,
 } from '@solana/web3.js';
-import { decodeVault, DELAY_BLOCKS, proposalInstruction, TOKEN_PROGRAM_ID, vaultClient } from '../client.mjs';
+import { decodeVault, DELAY_BLOCKS, proposalInstruction, tokenAddress, TOKEN_PROGRAM_ID, vaultClient } from '../client.mjs';
+import { metadataAddress, readTokenMetadata, verifiedTokenMetadata } from './token-metadata.js';
 
 export const DEVNET_RPC = 'https://api.devnet.solana.com';
 const DEVNET_CHAIN = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
@@ -53,6 +54,38 @@ export async function tokenBalance(connection, address) {
     throw new Error('Invalid SPL token account.');
   }
   return account.data.readBigUInt64LE(64);
+}
+
+export async function vaultTokens({ connection, client: { treasury } }) {
+  const treasuryAddress = treasury.toBase58();
+  const { value: accounts } = await connection.getParsedTokenAccountsByOwner(
+    treasury, { programId: TOKEN_PROGRAM_ID }, commitment,
+  );
+  const tokens = [];
+  for (const { pubkey, account } of accounts) {
+    const info = account.data.parsed?.info;
+    if (info?.state !== 'initialized' || info.owner !== treasuryAddress) continue;
+    const { amount, decimals } = info.tokenAmount;
+    const balance = BigInt(amount);
+    if (balance <= 0n) continue;
+    const mint = new PublicKey(info.mint);
+    if (pubkey.equals(tokenAddress(treasury, mint))) {
+      tokens.push({ mint, balance, decimals, ...verifiedTokenMetadata(mint) });
+    }
+  }
+  const withoutIssuerMetadata = tokens.filter((token) => !token.logo);
+  for (let start = 0; start < withoutIssuerMetadata.length; start += 100) {
+    const batch = withoutIssuerMetadata.slice(start, start + 100);
+    try {
+      const metadata = await connection.getMultipleAccountsInfo(
+        batch.map(({ mint }) => metadataAddress(mint)), commitment,
+      );
+      batch.forEach((token, index) => Object.assign(token, readTokenMetadata(metadata[index], token.mint)));
+    } catch {
+      // Held tokens remain selectable by mint when metadata is unavailable.
+    }
+  }
+  return tokens.sort((a, b) => (a.name || a.mint.toBase58()).localeCompare(b.name || b.mint.toBase58()));
 }
 
 export function sol(value, minimumDigits = 0) {
